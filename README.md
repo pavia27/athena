@@ -3,16 +3,17 @@
 
 ### Create the environment
 ``` 
-python3 -m venv research_agent
+mamba create -n athena -c conda-forge python=3
 ```
 ### Activate it
 ```
-source /home/mpavia/01_enviorments/research_agent/bin/activate
+source activate athena
 ```
 ### Install dependencies
 ```
-python -m pip install -r requirements.txt
+pip install -r requirements.txt
 ```
+
 ### Athena can be run with the following command :
 ```
 python main.py
