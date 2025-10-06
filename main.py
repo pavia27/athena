@@ -12,6 +12,7 @@ from tools import all_tools, save_to_txt
 # Load environment variables for API keys
 load_dotenv(dotenv_path='/home/mpavia/.env')
 # os.environ["OPENAI_API_KEY"] = "your_key_here" # Uncomment and replace if not using .env
+# os.environ["OPENAI_API_KEY"] = "your_key_here"
 
 class Paper(BaseModel):
     title: str = Field(description="The title of the research paper.")
@@ -38,7 +39,7 @@ def create_agent(prompt: ChatPromptTemplate, tools: list = None):
 search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
         ("system", "You are an expert research assistant. Your goal is to find relevant scientific papers for a given query."),
-        ("system", "Use the provided tools to search for papers. Return a list of the most relevant papers with their titles, authors, URLs, and summaries."),
+        ("system", "Use the provided tools to search for papers. You have"),
         ("system", "You must return a list of `Paper` objects. You can return an empty list if no relevant papers are found."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
@@ -52,6 +53,10 @@ def search_node(state: ResearchState):
     result = search_agent.invoke({"query": query})
     papers_list = result.get('output', [])
     print(f"--- FOUND {len(papers_list)} PAPERS ---")
+    for paper in papers_list:
+        if paper.pubmed_id:
+            print(f"  -> Title: {paper.title}")
+            print(f"     PubMed ID: {paper.pubmed_id}")
     return {"papers": papers_list}
 
 analysis_agent = create_agent(

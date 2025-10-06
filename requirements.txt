@@ -1,8 +1,6 @@
 langchain 
-wikipedia 
 langchain-community 
 langchain-openai
-langchain-anthropic
 python-dotenv
 pydantic
 duckduckgo-search
@@ -10,3 +8,5 @@ pymed
 xmltodict
 arxiv
 langgraph
+ddgs
+biopython
