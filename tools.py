@@ -8,27 +8,15 @@ from io import BytesIO
 from datetime import datetime
 from langchain.tools import Tool
 from langchain_community.tools import DuckDuckGoSearchRun, ArxivQueryRun
-
-# --- NEW: Import Entrez from biopython ---
+from langchain_community.vectorstores import FAISS
+from langchain_openai import OpenAIEmbeddings
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain.docstore.document import Document
 from Bio import Entrez
 
-# Suppress noisy logging
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-# --- NEW: E-utils Search Function ---
 def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
-    """
-    Searches PubMed using NCBI E-utilities to find papers and returns
-    a list of dictionaries with their metadata.
-
-    Args:
-        query: The search term for PubMed.
-        max_results: The maximum number of results to return.
-
-    Returns:
-        A list of dictionaries, where each dictionary represents a paper
-        and contains the title, abstract, authors, pmid, and pmcid.
-    """
     Entrez.api_key = os.getenv("NCBI_API_KEY")
 
     if not Entrez.api_key:
@@ -36,7 +24,6 @@ def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
 
     print(f"Searching PubMed with E-utils for: '{query}'")
     
-    # 1. ESearch: Find PubMed IDs (PMID) for the query
     handle = Entrez.esearch(db="pubmed", term=query, retmax=max_results)
     record = Entrez.read(handle)
     handle.close()
@@ -45,7 +32,6 @@ def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
     if not pmids:
         return []
 
-    # 2. EFetch: Retrieve detailed records for the found PMIDs
     handle = Entrez.efetch(db="pubmed", id=pmids, rettype="abstract", retmode="xml")
     records = Entrez.read(handle)["PubmedArticle"]
     handle.close()
@@ -56,18 +42,15 @@ def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
             title = record["MedlineCitation"]["Article"]["ArticleTitle"]
             pmid = record["MedlineCitation"]["PMID"]
             
-            # Safely extract abstract text
             abstract_parts = record["MedlineCitation"]["Article"].get("Abstract", {}).get("AbstractText", [])
             abstract = "\n".join(abstract_parts)
 
-            # Format authors
             authors_list = record["MedlineCitation"]["Article"].get("AuthorList", [])
             authors = [
                 f"{author.get('LastName', '')}, {author.get('ForeName', '')}"
                 for author in authors_list if author.get('LastName')
             ]
 
-            # Find the PMCID (for full-text access)
             pmcid = None
             article_ids = record["PubmedData"]["ArticleIdList"]
             for article_id in article_ids:
@@ -78,81 +61,74 @@ def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
             papers.append({
                 "title": title,
                 "authors": authors,
-                "abstract": abstract,
+                "summary": abstract,
                 "pmid": str(pmid),
                 "pmcid": pmcid,
+                "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
             })
         except KeyError:
             continue
             
     return papers
 
+def fetch_pmc_full_text(pmcid: str) -> str:
+    if not pmcid:
+        return "Error: No PMCID provided."
+    
+    print(f"Fetching full text for PMCID: {pmcid}...")
+    try:
+        handle = Entrez.efetch(db="pmc", id=pmcid, rettype="XML", retmode="text")
+        xml_text = handle.read()
+        handle.close()
+        import re
+        clean_text = re.sub('<[^<]+?>', '', xml_text)
+        print(f"Successfully fetched and cleaned text for PMCID: {pmcid}.")
+        return clean_text
+    except Exception as e:
+        print(f"Error fetching PMCID {pmcid}: {e}")
+        return f"Error fetching full text for PMCID {pmcid}: {e}"
+
+def create_rag_retriever(texts: list[str], titles: list[str]):
+    """
+    Creates a FAISS vector store and retriever from a list of texts.
+    """
+    print("Creating RAG retriever...")
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
+    
+    docs = []
+    for i, text in enumerate(texts):
+        if isinstance(text, str) and text.strip():
+            split_docs = text_splitter.split_text(text)
+            for doc_text in split_docs:
+                docs.append(Document(page_content=doc_text, metadata={"source": titles[i]}))
+    
+    if not docs:
+        print("Warning: No text content available to create RAG retriever.")
+        return None
+
+    vectorstore = FAISS.from_documents(docs, OpenAIEmbeddings())
+    print("RAG retriever created successfully.")
+    return vectorstore.as_retriever()
+
+
 search_tool = DuckDuckGoSearchRun()
 arxiv_tool = ArxivQueryRun()
 
-pubmed_eutils_tool = Tool(
+pubmed_search_tool = Tool(
     name="pubmed_search",
     func=search_pubmed_eutils,
     description=(
         "Use this tool to search for biomedical and scientific papers on PubMed. "
         "The input is a search query string. "
         "The tool returns a list of dictionaries, where each dictionary contains the paper's "
-        "'title', 'authors', 'abstract', 'pmid', and 'pmcid'. "
-        "The 'pmcid' is the PubMed Central ID and is crucial for finding the full text."
+        "'title', 'authors', 'summary' (abstract), 'pmid', and 'pmcid'. "
+        "The 'pmcid' is crucial for finding the full text."
     )
 )
 
-# --- Updated list of all tools ---
-all_tools = [search_tool, arxiv_tool, pubmed_eutils_tool]
-
-
-# --- Helper functions (download_and_parse_pdf, save_to_txt) remain the same ---
-def download_and_parse_pdf(url: str) -> str | None:
-    # ... (this function remains the same as before)
-    print(f"Attempting to download and parse from: {url}")
-    try:
-        # Handle Arxiv abstract URLs
-        if "arxiv.org/abs" in url:
-            url = url.replace("/abs/", "/pdf/")
-            print(f"Converted Arxiv URL to: {url}")
-        
-        # --- NEW: Handle PMC URLs ---
-        # Example PMC URL: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12345/
-        if "ncbi.nlm.nih.gov/pmc/articles" in url and not url.endswith('/'):
-            url += '/'
-        # The PDF link is often at a path like 'pdf/main.pdf'
-        # We will try a common pattern
-        if "ncbi.nlm.nih.gov/pmc/articles" in url:
-            pdf_url = f"{url.strip('/')}/pdf"
-            print(f"Attempting to find PDF at derived PMC URL: {pdf_url}")
-            pass
-
-
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        response = requests.get(url, headers=headers, timeout=20)
-        response.raise_for_status()
-
-        if "application/pdf" not in response.headers.get("Content-Type", ""):
-            print(f"Skipping URL (not a PDF): {url}")
-            return None
-
-        pdf_file = BytesIO(response.content)
-        
-        reader = pypdf.PdfReader(pdf_file)
-        full_text = "".join(page.extract_text() for page in reader.pages)
-        
-        print(f"Successfully parsed PDF from: {url}")
-        return full_text.strip()
-
-    except requests.exceptions.RequestException as e:
-        print(f"Error downloading {url}: {e}")
-    except Exception as e:
-        print(f"Error parsing PDF from {url}: {e}")
-        
-    return None
+all_tools = [search_tool, arxiv_tool, pubmed_search_tool]
 
 def save_to_txt(data: str, filename_prefix: str = "research_report"):
-    # ... (this function remains the same)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{filename_prefix}_{timestamp}.txt"
     report_content = f"--- Research Report ---\nTimestamp: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n{data}"
