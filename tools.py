@@ -4,6 +4,8 @@ import os
 import requests
 import pypdf
 import logging
+import traceback
+from Bio import Entrez
 from io import BytesIO
 from datetime import datetime
 from langchain.tools import Tool
@@ -12,75 +14,62 @@ from langchain_community.vectorstores import FAISS
 from langchain_openai import OpenAIEmbeddings
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.docstore.document import Document
-from Bio import Entrez
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-def search_pubmed_eutils(query: str, max_results: int = 8) -> list[dict]:
-    Entrez.api_key = os.getenv("NCBI_API_KEY")
+def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
+    Entrez.apikey = os.getenv("NCBI_API_KEY")
+    Entrez.email = os.getenv("NCBI_EMAIL")
 
-    if not Entrez.api_key:
-        print("Warning: NCBI API Key not found. Proceeding without it, but requests may be throttled.")
+    if not Entrez.apikey or not Entrez.email:
+        print("Warning: NCBI API Key or email not found. Proceeding, but requests may be throttled.")
+    print(f"[DEBUG] Searching PubMed Central (PMC) with E-utils for: '{query}' (max_results={max_results})")
 
-    print(f"Searching PubMed with E-utils for: '{query}'")
-    
-    handle = Entrez.esearch(db="pubmed", term=query, retmax=max_results)
+    handle = Entrez.esearch(db="pmc", term=query, retmax=max_results)
     record = Entrez.read(handle)
     handle.close()
-    pmids = record["IdList"]
+    pmcids = record.get('IdList', [])
 
-    if not pmids:
+    if not pmcids:
+        print("[ERROR] No PMCIDs returned for query.")
         return []
-
-    handle = Entrez.efetch(db="pubmed", id=pmids, rettype="abstract", retmode="xml")
-    records = Entrez.read(handle)["PubmedArticle"]
+    
+    handle = Entrez.efetch(db="pmc", id=pmcids, rettype="full", retmode="xml")
+    records = Entrez.read(handle)
     handle.close()
-
+    
     papers = []
-    for record in records:
+    for i, record in enumerate(records):
         try:
-            title = record["MedlineCitation"]["Article"]["ArticleTitle"]
-            pmid = record["MedlineCitation"]["PMID"]
-            
-            abstract_parts = record["MedlineCitation"]["Article"].get("Abstract", {}).get("AbstractText", [])
-            abstract = "\n".join(abstract_parts)
+            title = record['article']['front']['article-meta']['title-group']['article-title']
+            pmcid = record['article']['front']['article-meta']['article-id'][0]  # Check for 'pmc'
 
-            authors_list = record["MedlineCitation"]["Article"].get("AuthorList", [])
-            authors = [
-                f"{author.get('LastName', '')}, {author.get('ForeName', '')}"
-                for author in authors_list if author.get('LastName')
-            ]
-
-            pmcid = None
-            article_ids = record["PubmedData"]["ArticleIdList"]
-            for article_id in article_ids:
-                if article_id.attributes.get("IdType") == "pmc":
-                    pmcid = str(article_id)
-                    break
-            
             papers.append({
                 "title": title,
-                "authors": authors,
-                "summary": abstract,
-                "pmid": str(pmid),
                 "pmcid": pmcid,
-                "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
             })
-        except KeyError:
+        except Exception as e:
+            print(f"[ERROR] Parsing error for record {i}: {e}")
             continue
-            
+
+    print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
     return papers
 
 def fetch_pmc_full_text(pmcid: str) -> str:
+    from Bio import Entrez
+    import re
+
     if not pmcid:
         return "Error: No PMCID provided."
-    
+
     print(f"Fetching full text for PMCID: {pmcid}...")
     try:
         handle = Entrez.efetch(db="pmc", id=pmcid, rettype="XML", retmode="text")
         xml_text = handle.read()
         handle.close()
-        import re
+        # Fix for the error: decode bytes to string if needed
+        if isinstance(xml_text, bytes):
+            xml_text = xml_text.decode('utf-8')
         clean_text = re.sub('<[^<]+?>', '', xml_text)
         print(f"Successfully fetched and cleaned text for PMCID: {pmcid}.")
         return clean_text
@@ -116,7 +105,7 @@ arxiv_tool = ArxivQueryRun()
 
 pubmed_search_tool = Tool(
     name="pubmed_search",
-    func=search_pubmed_eutils,
+    func=search_pmc_eutils,
     description=(
         "Use this tool to search for biomedical and scientific papers on PubMed. "
         "The input is a search query string. "

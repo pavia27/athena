@@ -7,8 +7,23 @@ mamba create -n athena -c conda-forge python=3
 ```
 ### Activate it
 ```
+module load ollama/0.12.3
+module load mamba
 source activate athena
+ollama-start
 ```
+
+### Installing oss
+```
+module load ollama/0.12.3
+ollama pull gpt-oss:20b
+To start the ollama server in the background run
+   ollama-start
+
+To stop the ollama server run
+   ollama-stop
+```
+
 ### Install dependencies
 ```
 pip install -r requirements.txt
@@ -22,13 +37,12 @@ python main.py
 
 ### test question
 ```
-How do you detect outbreaks of Mycobacterium tuberculosis? 
+What makes apples red? 
 ```
 
 ### ideas to implement
-* extract information from papers not just abstract (RAG pipeline)
-* human-in-the-loop for checking papers
-* add relfection step (ReflectionAgent) or CritqueAgent?
-* Convert output into a JSON format 
+* add relfection step ReflectionAgent or CritqueAgent?
 * Add in text citations
 
+# download gpt-20B
+huggingface-cli download openai/gpt-oss-20b --include "original/*" --local-dir gpt-oss-20b/
