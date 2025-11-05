@@ -41,7 +41,8 @@ class ResearchState(TypedDict):
 
 
 # use your local Ollama model with tool calling support
-llm = ChatOllama(model="gpt-oss:20b", temperature=0)
+#llm = ChatOllama(model="gpt-oss:20b", temperature=0)
+llm = ChatOllama(model="magistral:24b", temperature=0)
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
     if tools is None:

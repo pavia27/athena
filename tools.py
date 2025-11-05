@@ -16,44 +16,67 @@ from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.docstore.document import Document
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
-
 def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
     Entrez.apikey = os.getenv("NCBI_API_KEY")
     Entrez.email = os.getenv("NCBI_EMAIL")
-
     if not Entrez.apikey or not Entrez.email:
         print("Warning: NCBI API Key or email not found. Proceeding, but requests may be throttled.")
+    
     print(f"[DEBUG] Searching PubMed Central (PMC) with E-utils for: '{query}' (max_results={max_results})")
-
+    
+    # Esearch with validate=False for safety
     handle = Entrez.esearch(db="pmc", term=query, retmax=max_results)
-    record = Entrez.read(handle)
+    record = Entrez.read(handle, validate=False)  # Add validate=False here
     handle.close()
+    
     pmcids = record.get('IdList', [])
-
     if not pmcids:
         print("[ERROR] No PMCIDs returned for query.")
         return []
     
+    # Efetch with validate=False to handle new tags
     handle = Entrez.efetch(db="pmc", id=pmcids, rettype="full", retmode="xml")
-    records = Entrez.read(handle)
+    records = Entrez.read(handle, validate=False)  # This fixes the crash
     handle.close()
     
     papers = []
     for i, record in enumerate(records):
+        print(f"[DEBUG] Record {i} keys: {list(record.keys())}")
         try:
-            title = record['article']['front']['article-meta']['title-group']['article-title']
-            pmcid = record['article']['front']['article-meta']['article-id'][0]  # Check for 'pmc'
-
-            papers.append({
-                "title": title,
-                "pmcid": pmcid,
-            })
+            # Your current direct access to front (no 'article' key)
+            front = record.get('front', {})
+            if 'article-meta' not in front:
+                print(f"[DEBUG] No article-meta in record {i}")
+                continue
+            
+            article_meta = front['article-meta']
+            title_group = article_meta.get('title-group', {})
+            title = title_group.get('article-title', '').strip()
+            
+            # PMCID extraction (with attribute check)
+            article_ids = article_meta.get('article-id', [])
+            pmcid = ''
+            for aid in article_ids:
+                if isinstance(aid, dict) and aid.get('@pub-id-type') == 'pmc':
+                    pmcid = aid.get('#text', str(aid))
+                    break
+            if not pmcid and article_ids:
+                pmcid = str(article_ids[0])
+            
+            if title and pmcid:
+                papers.append({"title": title, "pmcid": pmcid})
+                print(f"[DEBUG] Parsed title: {title[:50]}... PMCID: {pmcid}")
+            else:
+                print(f"[DEBUG] Missing title or PMCID in record {i}")
+                
         except Exception as e:
             print(f"[ERROR] Parsing error for record {i}: {e}")
+            traceback.print_exc()
             continue
-
+    
     print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
     return papers
+
 
 def fetch_pmc_full_text(pmcid: str) -> str:
     from Bio import Entrez

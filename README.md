@@ -17,6 +17,7 @@ ollama-start
 ```
 module load ollama/0.12.3
 ollama pull gpt-oss:20b
+ollama pull magistral:24b
 To start the ollama server in the background run
    ollama-start
 
