@@ -115,8 +115,8 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
             traceback.print_exc()
             continue
     
-    print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
-    return papers
+print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
+return papers
 
 
 def fetch_pmc_full_text(pmcid: str) -> str:
