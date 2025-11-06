@@ -1,9 +1,10 @@
 # tools.py
 
 import os
-import requests
+import time
 import pypdf
 import logging
+import requests
 import traceback
 from Bio import Entrez
 from io import BytesIO
@@ -64,10 +65,50 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
                 pmcid = str(article_ids[0])
             
             if title and pmcid:
-                papers.append({"title": title, "pmcid": pmcid})
-                print(f"[DEBUG] Parsed title: {title[:50]}... PMCID: {pmcid}")
-            else:
-                print(f"[DEBUG] Missing title or PMCID in record {i}")
+                paper_dict = {"title": title, "pmcid": pmcid}
+                
+                # Fetch summary via esummary (needs PMID; derive from PMCID if possible)
+                try:
+                    # PMCID to PMID: Use eutil 'elink' or assume direct fetch
+                    link_handle = Entrez.elink(dbfrom="pmc", db="pubmed", id=pmcid)
+                    link_record = Entrez.read(link_handle, validate=False)
+                    link_handle.close()
+                    pmid_links = [link['Id'] for link in link_record[0]['LinkSetDb'][0]['Link']]
+                    pmid = pmid_links[0] if pmid_links else f"PMC{pmcid}"  # Fallback placeholder
+                    
+                    # Get summary/authors via esummary
+                    if pmid != f"PMC{pmcid}":  # Only if valid PMID
+                        summary_handle = Entrez.esummary(db="pubmed", id=pmid)
+                        summary_record = Entrez.read(summary_handle, validate=False)
+                        summary_handle.close()
+                        pubmed_doc = summary_record['DocSum'][0]['Doc']
+                        paper_dict["pmid"] = pmid
+                        paper_dict["summary"] = pubmed_doc.get('Abstract', '').strip() or "No abstract available."
+                        
+                        # Authors (first few for brevity)
+                        authors = [author.get('Name', f"Author_{j}") for j, author in enumerate(pubmed_doc.get('Authors', []))[:5]]
+                        paper_dict["authors"] = authors
+                    else:
+                        paper_dict["pmid"] = ""
+                        paper_dict["summary"] = "Abstract not available via PubMed."
+                        paper_dict["authors"] = ["Authors not retrieved"]
+                    
+                    # URL: Construct from PMCID
+                    paper_dict["url"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
+                    
+                    papers.append(paper_dict)
+                    time.sleep(0.34)  # NCBI rate limit: 3/sec without key, 10/sec with
+                    
+                except Exception as e:
+                    print(f"[ERROR] Failed to fetch summary for PMCID {pmcid}: {e}")
+                    # Fallback minimal dict
+                    paper_dict["authors"] = ["Unknown"]
+                    paper_dict["url"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
+                    paper_dict["summary"] = "Summary not available."
+                    paper_dict["pmid"] = ""
+                    papers.append(paper_dict)
+        
+        return papers
                 
         except Exception as e:
             print(f"[ERROR] Parsing error for record {i}: {e}")

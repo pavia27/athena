@@ -20,12 +20,13 @@ load_dotenv(dotenv_path='/home/mpavia/.env')
 # os.environ["OPENAI_API_KEY"] = "your_key_here" #Uncomment and replace if not using .env
 
 class Paper(BaseModel):
-    title: str = Field(description="The title of the research paper.")
-    authors: list[str] = Field(description="The list of authors of the paper.")
-    url: str = Field(description="The URL or DOI link to the paper.")
-    summary: str = Field(description="A concise summary of the paper's abstract or key findings.")
-    pmid: str = Field(description="The PubMed ID of the paper.")
-    pmcid: str | None = Field(description="The PubMed Central ID, if available.")
+    title: str = Field(..., description="The title of the research paper.")  # Required
+    authors: list[str] = Field(default_factory=list, description="The list of authors of the paper.")  # Now optional with empty list
+    url: str = Field(default="", description="The URL or DOI link to the paper.")  # Optional
+    summary: str = Field(default="No summary available.", description="A concise summary...")  # Optional
+    pmid: str = Field(default="", description="The PubMed ID of the paper.")  # Optional
+    pmcid: str | None = Field(default=None, description="The PubMed Central ID, if available.")
+
 
 class ResearchState(TypedDict):
     query: str 
@@ -43,6 +44,7 @@ class ResearchState(TypedDict):
 # use your local Ollama model with tool calling support
 #llm = ChatOllama(model="gpt-oss:20b", temperature=0)
 llm = ChatOllama(model="magistral:24b", temperature=0)
+#llm = ChatOllama(model="qwen3:4b", temperature=0)
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
     if tools is None:
@@ -55,9 +57,12 @@ def create_agent(prompt: ChatPromptTemplate, tools: list = None):
 search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
         ("system", "You are an expert research assistant. Your goal is to find relevant scientific papers for a given query."),
-        ("system", "Use the provided tools to search for papers."),
-        ("system", "You must return a list of paper metadata dictionaries. Return an empty list if no relevant papers are found."),
-        ("system", "Your entire response must be ONLY the list of dictionaries, with no other text, explanation, or preamble. The output must be a machine-readable list."),
+        ("system", "Use pubmed_search_tool first to get titles and PMCIDs."),
+        ("system", "Use pubmed_search_tool first to get titles and PMCIDs."),
+        ("system", "For each paper, use esummary_tool (if available) or web_search for authors, abstract summary, PMID, and DOI/URL."),
+        ("system", "Compile into a list of dicts: [{'title': str, 'authors': ['Author1', ...], 'url': str, 'summary': str, 'pmid': str, 'pmcid': str}, ...]."),
+        ("system", "If data is missing, use placeholders like [] for authors, '' for url/pmid, 'Summary not found.' for summary."),
+        ("system", "Output ONLY the JSON list, e.g., [{'title': '...', ...}]. No other text."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
     ]),
