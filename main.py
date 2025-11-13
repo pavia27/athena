@@ -42,8 +42,8 @@ class ResearchState(TypedDict):
 
 
 # use your local Ollama model with tool calling support
-#llm = ChatOllama(model="gpt-oss:20b", temperature=0)
-llm = ChatOllama(model="magistral:24b", temperature=0)
+llm = ChatOllama(model="gpt-oss:20b", temperature=0)
+#llm = ChatOllama(model="magistral:24b", temperature=0)
 #llm = ChatOllama(model="qwen3:4b", temperature=0)
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
@@ -58,16 +58,16 @@ search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
         ("system", "You are an expert research assistant. Your goal is to find relevant scientific papers for a given query."),
         ("system", "Use pubmed_search_tool first to get titles and PMCIDs."),
-        ("system", "Use pubmed_search_tool first to get titles and PMCIDs."),
-        ("system", "For each paper, use esummary_tool (if available) or web_search for authors, abstract summary, PMID, and DOI/URL."),
-        ("system", "Compile into a list of dicts: [{'title': str, 'authors': ['Author1', ...], 'url': str, 'summary': str, 'pmid': str, 'pmcid': str}, ...]."),
-        ("system", "If data is missing, use placeholders like [] for authors, '' for url/pmid, 'Summary not found.' for summary."),
-        ("system", "Output ONLY the JSON list, e.g., [{'title': '...', ...}]. No other text."),
+        ("system", "For each paper, use esummary_tool (if available) or a web search for authors, abstract summary, PMID, and DOI/URL."),
+        ("system", "Compile these into a list of dicts like: [{'title': str, 'authors': ['Author1', ...], 'url': str, 'summary': str, 'pmid': str, 'pmcid': str}, ...]."),
+        ("system", "If data is missing, use placeholders like [] for authors, '' for url/pmid, and 'Summary not found.' for summary."),
+        ("system", "Output ONLY the JSON list. Output nothing else."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
     ]),
     tools=all_tools
 )
+
 
 def search_node(state: ResearchState):
     print("--- SEARCHING ---")
