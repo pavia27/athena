@@ -43,65 +43,22 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
     records = Entrez.read(handle, validate=False)
     handle.close()
 
+    import requests
+
     papers = []
-    for i, record in enumerate(records):
-        print(f"[DEBUG] Record {i} keys: {list(record.keys())}")
-        try:
-            # Your current direct access to front (no 'article' key)
-            front = record.get('front', {})
-            if 'article-meta' not in front:
-                print(f"[DEBUG] No article-meta in record {i}")
-                continue
-            article_meta = front['article-meta']
-            title_group = article_meta.get('title-group', {})
-            title = title_group.get('article-title', '').strip()
-            # PMCID extraction (with attribute check)
-            article_ids = article_meta.get('article-id', [])
-            pmcid = ''
-            for aid in article_ids:
-                if isinstance(aid, dict) and aid.get('@pub-id-type') == 'pmc':
-                    pmcid = aid.get('#text', str(aid))
-                    break
-            if not pmcid and article_ids:
-                pmcid = str(article_ids[0])
-            if title and pmcid:
-                paper_dict = {"title": title, "pmcid": pmcid}
-                try:
-                    link_handle = Entrez.elink(dbfrom="pmc", db="pubmed", id=pmcid)
-                    link_record = Entrez.read(link_handle, validate=False)
-                    link_handle.close()
-                    pmid_links = [link['Id'] for link in link_record[0]['LinkSetDb'][0]['Link']]
-                    pmid = pmid_links[0] if pmid_links else f"PMC{pmcid}"
-                    if pmid != f"PMC{pmcid}":
-                        summary_handle = Entrez.esummary(db="pubmed", id=pmid)
-                        summary_record = Entrez.read(summary_handle, validate=False)
-                        summary_handle.close()
-                        pubmed_doc = summary_record['DocSum'][0]['Doc']
-                        paper_dict["pmid"] = pmid
-                        paper_dict["summary"] = pubmed_doc.get('Abstract', '').strip() or "No abstract available."
-                        authors = [author.get('Name', f"Author_{j}") for j, author in enumerate(pubmed_doc.get('Authors', []))[:5]]
-                        paper_dict["authors"] = authors
-                    else:
-                        paper_dict["pmid"] = ""
-                        paper_dict["summary"] = "Abstract not available via PubMed."
-                        paper_dict["authors"] = ["Authors not retrieved"]
-                    paper_dict["url"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
-                    papers.append(paper_dict)
-                    time.sleep(0.34)
-                except Exception as e:
-                    print(f"[ERROR] Failed to fetch summary for PMCID {pmcid}: {e}")
-                    paper_dict["authors"] = ["Unknown"]
-                    paper_dict["url"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
-                    paper_dict["summary"] = "Summary not available."
-                    paper_dict["pmid"] = ""
-                    papers.append(paper_dict)
-        except Exception as e:
-            print(f"[ERROR] Parsing error for record {i}: {e}")
-            traceback.print_exc()
-            continue
-    print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
-    return papers
-    
+    for pmcid in pmcids:
+        print(f"[DEBUG] Fetching XML for PMCID: {pmcid}")
+        url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={pmcid}&retmode=xml"
+        response = requests.get(url)
+        if response.status_code == 200:
+            print(f"[DEBUG] XML for PMCID {pmcid}:\n", response.text)
+            paper_dict = {"pmcid": pmcid, "xml": response.text}
+            papers.append(paper_dict)
+        else:
+            print(f"Error retrieving data for PMCID {pmcid}: {response.status_code}")
+            papers.append({"pmcid": pmcid, "xml": None})
+        time.sleep(0.34)
+        
 def fetch_pmc_full_text(pmcid: str) -> str:
     from Bio import Entrez
     import re
