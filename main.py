@@ -62,8 +62,6 @@ search_agent = create_agent(
     tools=all_tools
 )
 
-)
-
 def search_node(state: ResearchState):
     print("--- SEARCHING ---")
     query = state["query"]

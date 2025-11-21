@@ -31,6 +31,10 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
     handle.close()
 
     pmcids = record.get('IdList', [])
+
+    print("[DEBUG] Entrez.esearch response:", record)
+    print("[DEBUG] PMCIDs returned:", pmcids)
+
     if not pmcids:
         print("[ERROR] No PMCIDs returned for query.")
         return []
@@ -48,11 +52,9 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
             if 'article-meta' not in front:
                 print(f"[DEBUG] No article-meta in record {i}")
                 continue
-
             article_meta = front['article-meta']
             title_group = article_meta.get('title-group', {})
             title = title_group.get('article-title', '').strip()
-
             # PMCID extraction (with attribute check)
             article_ids = article_meta.get('article-id', [])
             pmcid = ''
@@ -62,7 +64,6 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
                     break
             if not pmcid and article_ids:
                 pmcid = str(article_ids[0])
-
             if title and pmcid:
                 paper_dict = {"title": title, "pmcid": pmcid}
                 try:
@@ -71,7 +72,6 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
                     link_handle.close()
                     pmid_links = [link['Id'] for link in link_record[0]['LinkSetDb'][0]['Link']]
                     pmid = pmid_links[0] if pmid_links else f"PMC{pmcid}"
-
                     if pmid != f"PMC{pmcid}":
                         summary_handle = Entrez.esummary(db="pubmed", id=pmid)
                         summary_record = Entrez.read(summary_handle, validate=False)
@@ -85,11 +85,9 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
                         paper_dict["pmid"] = ""
                         paper_dict["summary"] = "Abstract not available via PubMed."
                         paper_dict["authors"] = ["Authors not retrieved"]
-
                     paper_dict["url"] = f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/"
                     papers.append(paper_dict)
                     time.sleep(0.34)
-
                 except Exception as e:
                     print(f"[ERROR] Failed to fetch summary for PMCID {pmcid}: {e}")
                     paper_dict["authors"] = ["Unknown"]
@@ -101,10 +99,9 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
             print(f"[ERROR] Parsing error for record {i}: {e}")
             traceback.print_exc()
             continue
-
     print(f"[DEBUG] Total PMC papers parsed: {len(papers)}")
-    return papers   # <-- must be out here, NOT inside the loop
-
+    return papers
+    
 def fetch_pmc_full_text(pmcid: str) -> str:
     from Bio import Entrez
     import re
