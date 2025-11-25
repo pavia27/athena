@@ -28,7 +28,7 @@ class Paper(BaseModel):
 
 class ResearchState(TypedDict):
     query: str
-    papers: List[Paper]
+    papers: List[str]
     full_texts: List[str]
     retriever: object
     analysis: str
@@ -36,10 +36,9 @@ class ResearchState(TypedDict):
     report: str
 
 # use your local Ollama model with tool calling support
-llm = ChatOllama(model="gpt-oss:20b", temperature=0)
-
-# llm = ChatOllama(model="magistral:24b", temperature=0)
-# llm = ChatOllama(model="qwen3:4b", temperature=0)
+# llm = ChatOllama(model="gpt-oss:20b", temperature=0.1)
+llm = ChatOllama(model="magistral:24b", temperature=0.1)
+# llm = ChatOllama(model="qwen3:4b", temperature=0.1)
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
     if tools is None:
@@ -50,12 +49,10 @@ def create_agent(prompt: ChatPromptTemplate, tools: list = None):
 # --- SEARCH AGENT ---
 search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
-        ("system", "You are an expert research assistant. Your goal is to find relevant scientific papers for a given query."),
-        ("system", "Use pubmed_search_tool first to get titles and PMCIDs."),
-        ("system", "For each paper, use esummary_tool (if available) or a web search for authors, abstract summary, PMID, and DOI/URL."),
-        ("system", "Compile these into a list of dicts like: [{{'title': str, 'authors': ['Author1', ...], 'url': str, 'summary': str, 'pmid': str, 'pmcid': str}}, ...]."),
-        ("system", "If data is missing, use placeholders like [] for authors, '' for url/pmid, and 'Summary not found.' for summary."),
-        ("system", "Output ONLY the JSON list. Output nothing else."),
+        ("system", "You are an expert research assistant. Your goal is to find at least 8 relevant scientific papers for a given query."),
+        ("system", "Use the pubmed_search_tool to search PubMed Central (PMC) for open-access research articles related to the query."),
+        ("system", "Extract only the PMCIDs for the most relevant papers you find."),
+        ("system", "Output ONLY a JSON list of PMCIDs, nothing else."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
     ]),
@@ -69,39 +66,30 @@ def search_node(state: ResearchState):
     papers_data = result.get('output', [])
     if isinstance(papers_data, str):
         try:
+            import ast
             papers_data = ast.literal_eval(papers_data)
-        except (ValueError, SyntaxError):
-            try:
-                papers_data = json.loads(papers_data)
-            except Exception:
-                print("--- WARNING: Failed to parse agent output. ---")
-                print(f"--- RAW OUTPUT: {papers_data} ---")
-                papers_data = []
-    if not isinstance(papers_data, list):
-        print(f"--- WARNING: Expected a list of papers, but got {type(papers_data)}. ---")
-        papers_data = []
-    papers_list = [Paper(**p) for p in papers_data]
-    print(f"--- FOUND {len(papers_list)} PAPERS ---")
-    for paper in papers_list:
-        print(f" -> Title: {paper.title}")
-        print(f" PMID: {paper.pmid} | PMCID: {paper.pmcid or 'N/A'}")
-    return {"papers": papers_list}
+        except Exception:
+            papers_data = []
+    pmcids = [p["pmcid"] for p in papers_data if "pmcid" in p]
+    selected_pmcids = pmcids[:8]
+    print(f"--- Passing these PMCIDs to next step: {selected_pmcids} ---")
+    return {"pmcids": selected_pmcids}
 
 def rag_node(state: ResearchState):
-    """Fetches full text for papers with PMCIDs and creates a RAG retriever."""
     print("--- FETCHING & INDEXING FULL TEXTS ---")
+    pmcids = state.get("pmcids", [])
+    if not pmcids:
+        print("--- ERROR: No PMCIDs provided from search. Skipping RAG. ---")
+        return {"full_texts": [], "retriever": None}
     papers_with_text = []
-    titles = []
-    for paper in state["papers"]:
-        if paper.pmcid:
-            full_text = fetch_pmc_full_text(paper.pmcid)
-            if not full_text.startswith("Error"):
-                papers_with_text.append(full_text)
-                titles.append(paper.title)
+    for pmcid in pmcids:
+        full_text = fetch_pmc_full_text(pmcid)
+        if not full_text.startswith("Error"):
+            papers_with_text.append(full_text)
     if not papers_with_text:
         print("--- NO FULL TEXTS FOUND, SKIPPING RAG ---")
         return {"full_texts": [], "retriever": None}
-    retriever = create_rag_retriever(papers_with_text, titles)
+    retriever = create_rag_retriever(papers_with_text, pmcids)
     return {"full_texts": papers_with_text, "retriever": retriever}
 
 def analysis_node(state: ResearchState):
