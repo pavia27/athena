@@ -49,15 +49,15 @@ def create_agent(prompt: ChatPromptTemplate, tools: list = None):
 # --- SEARCH AGENT ---
 search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
-        ("system", "You are an expert research assistant. Your goal is to find at least 8 relevant scientific papers for a given query."),
-        ("system", "Use the pubmed_search_tool to search PubMed Central (PMC) for open-access research articles related to the query."),
-        ("system", "Extract only the PMCIDs for the most relevant papers you find."),
-        ("system", "Output ONLY a JSON list of PMCIDs, nothing else."),
+        ("system", "You are an expert research assistant. Your first task is to convert the user's general question or lay query into a highly targeted PubMed search string. Use technical or domain-specific terms."),
+        ("system", "Run the pubmed_search_tool to find PubMed Central papers relevant to your revised search string."),
+        ("system", "Always print the final search string you used."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
     ]),
     tools=all_tools
 )
+
 # Updated search_node
 def search_node(state: ResearchState):
     print("--- SEARCHING ---")
