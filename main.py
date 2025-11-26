@@ -58,7 +58,7 @@ search_agent = create_agent(
     ]),
     tools=all_tools
 )
-
+# Updated search_node
 def search_node(state: ResearchState):
     print("--- SEARCHING ---")
     query = state["query"]
@@ -73,14 +73,20 @@ def search_node(state: ResearchState):
     pmcids = [p["pmcid"] for p in papers_data if "pmcid" in p]
     selected_pmcids = pmcids[:8]
     print(f"--- Passing these PMCIDs to next step: {selected_pmcids} ---")
-    return {"pmcids": selected_pmcids}
+    # Add the raw paper dicts to state so they can be referenced later ("papers")
+    new_state = dict(state)
+    new_state.update({"pmcids": selected_pmcids, "papers": papers_data})
+    return new_state
 
+# Update rag_node to pass forward all relevant state and "papers"
 def rag_node(state: ResearchState):
     print("--- FETCHING & INDEXING FULL TEXTS ---")
     pmcids = state.get("pmcids", [])
+    new_state = dict(state)
     if not pmcids:
         print("--- ERROR: No PMCIDs provided from search. Skipping RAG. ---")
-        return {"full_texts": [], "retriever": None}
+        new_state.update({"full_texts": [], "retriever": None})
+        return new_state
     papers_with_text = []
     for pmcid in pmcids:
         full_text = fetch_pmc_full_text(pmcid)
@@ -88,15 +94,19 @@ def rag_node(state: ResearchState):
             papers_with_text.append(full_text)
     if not papers_with_text:
         print("--- NO FULL TEXTS FOUND, SKIPPING RAG ---")
-        return {"full_texts": [], "retriever": None}
+        new_state.update({"full_texts": [], "retriever": None})
+        return new_state
     retriever = create_rag_retriever(papers_with_text, pmcids)
-    return {"full_texts": papers_with_text, "retriever": retriever}
+    new_state.update({"full_texts": papers_with_text, "retriever": retriever})
+    return new_state
 
+# Update analysis_node with pass-through
 def analysis_node(state: ResearchState):
-    """The 'Analysis' node. Summarizes and synthesizes the papers using RAG."""
     print("--- ANALYZING (WITH RAG) ---")
+    new_state = dict(state)
     if not state["retriever"]:
-        return {"analysis": "No full-text papers were found to analyze."}
+        new_state.update({"analysis": "No full-text papers were found to analyze."})
+        return new_state
     retrieval_tool = Tool(
         name="information_retriever",
         func=state["retriever"].invoke,
@@ -113,13 +123,16 @@ def analysis_node(state: ResearchState):
         tools=[retrieval_tool]
     )
     result = analysis_rag_agent.invoke({"query": state["query"]})
-    return {"analysis": result['output']}
+    new_state.update({"analysis": result['output']})
+    return new_state
 
+# Update critique_node with pass-through
 def critique_node(state: ResearchState):
-    """The 'Critique' node. Identifies gaps and future directions using RAG."""
     print("--- CRITIQUING (WITH RAG) ---")
+    new_state = dict(state)
     if not state["retriever"]:
-        return {"critique": "No full-text analysis was performed, so no critique can be generated."}
+        new_state.update({"critique": "No full-text analysis was performed, so no critique can be generated."})
+        return new_state
     retrieval_tool = Tool(
         name="analysis_retriever",
         func=state["retriever"].invoke,
@@ -135,7 +148,8 @@ def critique_node(state: ResearchState):
         tools=[retrieval_tool]
     )
     result = critique_rag_agent.invoke({"analysis": state["analysis"]})
-    return {"critique": result['output']}
+    new_state.update({"critique": result['output']})
+    return new_state
 
 writer_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
