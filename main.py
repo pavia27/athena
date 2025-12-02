@@ -70,20 +70,36 @@ def search_node(state: ResearchState):
     print("--- SEARCHING ---")
     query = state["query"]
     result = search_agent.invoke({"query": query})
-    papers_data = result.get('output', [])
-    if isinstance(papers_data, str):
-        try:
-            import ast
-            papers_data = ast.literal_eval(papers_data)
-        except Exception:
-            papers_data = []
+    papers_data = []
+    # NEW LOGIC: Extract data from the tool execution, not the text response
+    if "intermediate_steps" in result:
+        for action, observation in result["intermediate_steps"]:
+            # Check if the tool called was the pubmed search
+            if action.tool == "pubmed_search":
+                papers_data = observation
+                break
+    # Fallback: If papers_data is still empty, try the old parsing method
+    if not papers_data:
+        output_text = result.get('output', '')
+        if isinstance(output_text, str):
+            try:
+                import ast
+                # distinct fix: find the list part of string if embedded in text
+                start = output_text.find('[')
+                end = output_text.rfind(']') + 1
+                if start != -1 and end != -1:
+                    papers_data = ast.literal_eval(output_text[start:end])
+                else:
+                    papers_data = ast.literal_eval(output_text)
+            except Exception:
+                papers_data = []
     pmcids = [p["pmcid"] for p in papers_data if "pmcid" in p]
     selected_pmcids = pmcids[:8]
     print(f"--- Passing these PMCIDs to next step: {selected_pmcids} ---")
-    # Add the raw paper dicts to state so they can be referenced later ("papers")
     new_state = dict(state)
     new_state.update({"pmcids": selected_pmcids, "papers": papers_data})
     return new_state
+
 
 # Update rag_node to pass forward all relevant state and "papers"
 def rag_node(state: ResearchState):
