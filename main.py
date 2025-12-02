@@ -1,6 +1,7 @@
 import os
 import ast
 import json
+import argparse
 from dotenv import load_dotenv
 from langchain.tools import Tool
 from typing import List, TypedDict
@@ -17,6 +18,13 @@ from tools import all_tools, save_to_txt, fetch_pmc_full_text, create_rag_retrie
 # Load environment variables for API keys
 load_dotenv(dotenv_path='/home/mpavia/.env')
 # os.environ["OPENAI_API_KEY"] = "your_key_here" #Uncomment and replace if not using .env
+
+parser = argparse.ArgumentParser(description='Run Ollama chatbot with configurable model and temperature')
+parser.add_argument('--model', type=str, default='qwen3:4b', 
+                    help='Ollama model to use (default: qwen3:4b), additional options: gpt-oss:20b or magistral:24b')
+parser.add_argument('--temperature', type=float, default=0.1, 
+                    help='Temperature for model sampling (default: 0.1)')
+args = parser.parse_args()
 
 class Paper(BaseModel):
     title: str = Field(..., description="The title of the research paper.") # Required
@@ -36,15 +44,14 @@ class ResearchState(TypedDict):
     report: str
 
 # use your local Ollama model with tool calling support
-# llm = ChatOllama(model="gpt-oss:20b", temperature=0.1)
-llm = ChatOllama(model="magistral:24b", temperature=0.1)
-# llm = ChatOllama(model="qwen3:4b", temperature=0.1)
+llm = ChatOllama(model=args.model, temperature=args.temperature)
+
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
     if tools is None:
         return prompt | llm
     agent = create_tool_calling_agent(llm, tools, prompt)
-    return AgentExecutor(agent=agent, tools=tools)
+    return AgentExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
 
 # --- SEARCH AGENT ---
 search_agent = create_agent(
@@ -174,7 +181,7 @@ def writer_node(state: ResearchState):
         "critique": state["critique"],
         "papers": papers_str
     })
-    return {"report": report.content}
+    return {"report": report['output'] if isinstance(report, dict) else report.content}
 
 graph = StateGraph(ResearchState)
 graph.add_node("search", search_node)
@@ -197,5 +204,7 @@ if __name__ == "__main__":
         last_completed_node = list(state_update.keys())[-1]
         print(f"Finished '{last_completed_node}' step.")
         final_state = state_update[last_completed_node]
-    final_report = final_state.get("report", "No report was generated.")
+        final_report = final_state.get("report", "No report was generated.")
+    if hasattr(final_report, 'content'):
+        final_report = final_report.content
     save_to_txt(data=final_report, filename_prefix="research_report_rag")
