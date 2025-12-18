@@ -20,8 +20,8 @@ load_dotenv(dotenv_path='/home/mpavia/.env')
 # os.environ["OPENAI_API_KEY"] = "your_key_here" #Uncomment and replace if not using .env
 
 parser = argparse.ArgumentParser(description='Run Ollama chatbot with configurable model and temperature')
-parser.add_argument('--model', type=str, default='qwen3:4b', 
-                    help='Ollama model to use (default: qwen3:4b), additional options: gpt-oss:20b or magistral:24b')
+parser.add_argument('--model', type=str, default='deepseek-r1:8b', 
+                    help='Ollama model to use (default: deepseek-r1:8b), additional options: gpt-oss:20b or magistral:24b')
 parser.add_argument('--temperature', type=float, default=0.1, 
                     help='Temperature for model sampling (default: 0.1)')
 args = parser.parse_args()
@@ -46,7 +46,6 @@ class ResearchState(TypedDict):
 # use your local Ollama model with tool calling support
 llm = ChatOllama(model=args.model, temperature=args.temperature)
 
-
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
     if tools is None:
         return prompt | llm
@@ -69,31 +68,29 @@ search_agent = create_agent(
 def search_node(state: ResearchState):
     print("--- SEARCHING ---")
     query = state["query"]
-    result = search_agent.invoke({"query": query})
+    result = search_agent.invoke({"query": query})    
     papers_data = []
-    # NEW LOGIC: Extract data from the tool execution, not the text response
+    # NEW LOGIC: 1. Check intermediate_steps for the actual tool output
     if "intermediate_steps" in result:
         for action, observation in result["intermediate_steps"]:
-            # Check if the tool called was the pubmed search
             if action.tool == "pubmed_search":
                 papers_data = observation
                 break
-    # Fallback: If papers_data is still empty, try the old parsing method
+    # 2. Fallback: If papers_data is still empty, try parsing the text (legacy method)
     if not papers_data:
         output_text = result.get('output', '')
         if isinstance(output_text, str):
             try:
                 import ast
-                # distinct fix: find the list part of string if embedded in text
+                # Try to find a list structure within the text
                 start = output_text.find('[')
                 end = output_text.rfind(']') + 1
                 if start != -1 and end != -1:
                     papers_data = ast.literal_eval(output_text[start:end])
-                else:
-                    papers_data = ast.literal_eval(output_text)
             except Exception:
                 papers_data = []
-    pmcids = [p["pmcid"] for p in papers_data if "pmcid" in p]
+    # Extract PMCIDs from the data we found
+    pmcids = [p["pmcid"] for p in papers_data if isinstance(p, dict) and "pmcid" in p]
     selected_pmcids = pmcids[:8]
     print(f"--- Passing these PMCIDs to next step: {selected_pmcids} ---")
     new_state = dict(state)

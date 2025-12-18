@@ -51,7 +51,7 @@ def search_pmc_eutils(query: str, max_results: int = 8) -> list[dict]:
         url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={pmcid}&retmode=xml"
         response = requests.get(url)
         if response.status_code == 200:
-            print(f"[DEBUG] XML for PMCID {pmcid}:\n", response.text)
+            print(f"[DEBUG] XML for PMCID Recieved", response.text)
             paper_dict = {"pmcid": pmcid, "xml": response.text}
             papers.append(paper_dict)
         else:

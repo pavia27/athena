@@ -37,7 +37,6 @@ pip install -r requirements.txt
 python main.py
 ```
 
-
 ### test question
 ```
 What makes apples red? 
