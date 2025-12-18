@@ -1,52 +1,47 @@
 import os
-import ast
-import json
 import argparse
 from dotenv import load_dotenv
-from langchain.tools import Tool
 from typing import List, TypedDict
 from pydantic import BaseModel, Field
 from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, END
-from langchain_community.llms import HuggingFaceHub
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnablePassthrough
-from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
-from langchain.agents import create_tool_calling_agent, AgentExecutor, Agent
-from tools import all_tools, save_to_txt, fetch_pmc_full_text, create_rag_retriever
+from langchain.agents import create_tool_calling_agent, AgentExecutor
+from tools import all_tools, save_to_txt
 
 # Load environment variables for API keys
 load_dotenv(dotenv_path='/home/mpavia/.env')
-# os.environ["OPENAI_API_KEY"] = "your_key_here" #Uncomment and replace if not using .env
 
+# Parse command line arguments
 parser = argparse.ArgumentParser(description='Run Ollama chatbot with configurable model and temperature')
-parser.add_argument('--model', type=str, default='deepseek-r1:8b', 
-                    help='Ollama model to use (default: deepseek-r1:8b), additional options: gpt-oss:20b or magistral:24b')
-parser.add_argument('--temperature', type=float, default=0.1, 
+parser.add_argument('--model', type=str, default='deepseek-r1:8b',
+                    help='Ollama model to use (default: qwen3:4b), other options llama3:latest,gpt-oss:20b,magistral:24b')
+parser.add_argument('--temperature', type=float, default=0.1,
                     help='Temperature for model sampling (default: 0.1)')
 args = parser.parse_args()
 
 class Paper(BaseModel):
-    title: str = Field(..., description="The title of the research paper.") # Required
-    authors: list[str] = Field(default_factory=list, description="The list of authors of the paper.") # Now optional with empty list
-    url: str = Field(default="", description="The URL or DOI link to the paper.") # Optional
-    summary: str = Field(default="No summary available.", description="A concise summary...") # Optional
-    pmid: str = Field(default="", description="The PubMed ID of the paper.") # Optional
+    """Model for a research paper with title, authors, abstract, and metadata."""
+    title: str = Field(..., description="The title of the research paper.")
+    authors: list[str] = Field(default_factory=list, description="The list of authors.")
+    abstract: str = Field(default="No abstract available.", description="The abstract of the paper.")
+    pmid: str = Field(default="", description="The PubMed ID.")
     pmcid: str | None = Field(default=None, description="The PubMed Central ID, if available.")
+    url: str = Field(default="", description="The URL to the paper.")
 
 class ResearchState(TypedDict):
+    """State that gets passed through the research workflow."""
     query: str
-    papers: List[str]
-    full_texts: List[str]
-    retriever: object
+    papers: List[dict]
     analysis: str
     critique: str
     report: str
 
-# use your local Ollama model with tool calling support
+# Initialize the LLM
 llm = ChatOllama(model=args.model, temperature=args.temperature)
 
 def create_agent(prompt: ChatPromptTemplate, tools: list = None):
+    """Creates an agent with or without tools."""
     if tools is None:
         return prompt | llm
     agent = create_tool_calling_agent(llm, tools, prompt)
@@ -55,8 +50,8 @@ def create_agent(prompt: ChatPromptTemplate, tools: list = None):
 # --- SEARCH AGENT ---
 search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
-        ("system", "You are an expert research assistant. Your first task is to convert the user's general question or lay query into a highly targeted PubMed search string. Use technical or domain-specific terms."),
-        ("system", "Run the pubmed_search_tool to find PubMed Central papers relevant to your revised search string."),
+        ("system", "You are an expert research assistant. Your task is to convert the user's general question into a highly targeted PubMed search string using technical and domain-specific terms."),
+        ("system", "Then use the pubmed_search tool to find relevant papers. Return the results from the tool."),
         ("system", "Always print the final search string you used."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
@@ -64,160 +59,199 @@ search_agent = create_agent(
     tools=all_tools
 )
 
-# Updated search_node
 def search_node(state: ResearchState):
-    print("--- SEARCHING ---")
+    """Searches PubMed and extracts papers with titles and abstracts."""
+    print("\n--- STEP 1: SEARCHING PUBMED ---")
     query = state["query"]
-    result = search_agent.invoke({"query": query})    
+    result = search_agent.invoke({"query": query})
+    
     papers_data = []
-    # NEW LOGIC: 1. Check intermediate_steps for the actual tool output
+    
+    # Extract papers from intermediate steps
     if "intermediate_steps" in result:
         for action, observation in result["intermediate_steps"]:
             if action.tool == "pubmed_search":
                 papers_data = observation
                 break
-    # 2. Fallback: If papers_data is still empty, try parsing the text (legacy method)
+    
+    # Fallback: try parsing from output text
     if not papers_data:
         output_text = result.get('output', '')
         if isinstance(output_text, str):
             try:
                 import ast
-                # Try to find a list structure within the text
                 start = output_text.find('[')
                 end = output_text.rfind(']') + 1
                 if start != -1 and end != -1:
                     papers_data = ast.literal_eval(output_text[start:end])
             except Exception:
                 papers_data = []
-    # Extract PMCIDs from the data we found
-    pmcids = [p["pmcid"] for p in papers_data if isinstance(p, dict) and "pmcid" in p]
-    selected_pmcids = pmcids[:8]
-    print(f"--- Passing these PMCIDs to next step: {selected_pmcids} ---")
+    
+    print(f"[INFO] Found {len(papers_data)} papers")
+    
     new_state = dict(state)
-    new_state.update({"pmcids": selected_pmcids, "papers": papers_data})
+    new_state.update({"papers": papers_data})
     return new_state
 
+# --- ANALYSIS AGENT ---
+analysis_agent = create_agent(
+    prompt=ChatPromptTemplate.from_messages([
+        ("system", "You are a scientific analysis expert. Your role is to synthesize findings from research papers."),
+        ("system", "You will be given a research query and a list of papers with their titles and abstracts."),
+        ("system", "Analyze the key findings, methodologies, and conclusions across all papers."),
+        ("system", "Provide a cohesive synthesis that addresses the research question. Be specific and cite paper titles."),
+        ("human", "Research Question: {query}\n\nPapers:\n{papers_text}\n\nPlease provide a comprehensive synthesis of these findings.")
+    ])
+)
 
-# Update rag_node to pass forward all relevant state and "papers"
-def rag_node(state: ResearchState):
-    print("--- FETCHING & INDEXING FULL TEXTS ---")
-    pmcids = state.get("pmcids", [])
-    new_state = dict(state)
-    if not pmcids:
-        print("--- ERROR: No PMCIDs provided from search. Skipping RAG. ---")
-        new_state.update({"full_texts": [], "retriever": None})
-        return new_state
-    papers_with_text = []
-    for pmcid in pmcids:
-        full_text = fetch_pmc_full_text(pmcid)
-        if not full_text.startswith("Error"):
-            papers_with_text.append(full_text)
-    if not papers_with_text:
-        print("--- NO FULL TEXTS FOUND, SKIPPING RAG ---")
-        new_state.update({"full_texts": [], "retriever": None})
-        return new_state
-    retriever = create_rag_retriever(papers_with_text, pmcids)
-    new_state.update({"full_texts": papers_with_text, "retriever": retriever})
-    return new_state
-
-# Update analysis_node with pass-through
 def analysis_node(state: ResearchState):
-    print("--- ANALYZING (WITH RAG) ---")
+    """Analyzes the papers and synthesizes findings."""
+    print("\n--- STEP 2: ANALYZING PAPERS ---")
+    
+    papers = state.get("papers", [])
     new_state = dict(state)
-    if not state["retriever"]:
-        new_state.update({"analysis": "No full-text papers were found to analyze."})
+    
+    if not papers:
+        new_state.update({"analysis": "No papers were found to analyze."})
         return new_state
-    retrieval_tool = Tool(
-        name="information_retriever",
-        func=state["retriever"].invoke,
-        description="Use this tool to retrieve relevant passages from the research papers to answer a question."
-    )
-    analysis_rag_agent = create_agent(
-        prompt=ChatPromptTemplate.from_messages([
-            ("system", "You are a scientific analysis expert. Your role is to synthesize findings from a body of research using the provided retrieval tool."),
-            ("system", "First, formulate a series of questions to understand the key findings, methodologies, and conclusions from the research."),
-            ("system", "For each question, use the `information_retriever` tool to find relevant passages."),
-            ("system", "Synthesize the retrieved information into a cohesive analysis. Do not add new information or critique the work. Cite the source document for your findings."),
-            ("human", "Synthesize the research on the topic: {query}")
-        ]),
-        tools=[retrieval_tool]
-    )
-    result = analysis_rag_agent.invoke({"query": state["query"]})
-    new_state.update({"analysis": result['output']})
+    
+    # Format papers for the LLM
+    papers_text = ""
+    for i, paper in enumerate(papers, 1):
+        title = paper.get("title", "No title")
+        authors = ", ".join(paper.get("authors", [])[:3])
+        if len(paper.get("authors", [])) > 3:
+            authors += " et al."
+        abstract = paper.get("abstract", "No abstract available")
+        papers_text += f"\n\n**Paper {i}: {title}**\nAuthors: {authors}\nAbstract: {abstract}\n"
+    
+    result = analysis_agent.invoke({
+        "query": state["query"],
+        "papers_text": papers_text
+    })
+    
+    analysis = result.get('output', result.get('content', 'Analysis not available'))
+    new_state.update({"analysis": analysis})
     return new_state
 
-# Update critique_node with pass-through
+# --- CRITIQUE AGENT ---
+critique_agent = create_agent(
+    prompt=ChatPromptTemplate.from_messages([
+        ("system", "You are a research critic. Your job is to identify gaps, contradictions, and unanswered questions."),
+        ("system", "Based on the synthesis provided, identify:\n- Gaps in the current research\n- Contradictions or conflicting findings\n- Limitations of the studies\n- Open questions requiring future investigation"),
+        ("system", "Be constructive and specific in your critique."),
+        ("human", "Research Question: {query}\n\nSynthesis of Findings:\n{analysis}\n\nPlease provide a critical analysis identifying gaps and future directions.")
+    ])
+)
+
 def critique_node(state: ResearchState):
-    print("--- CRITIQUING (WITH RAG) ---")
+    """Critiques the analysis and identifies gaps."""
+    print("\n--- STEP 3: CRITIQUING RESEARCH ---")
+    
     new_state = dict(state)
-    if not state["retriever"]:
-        new_state.update({"critique": "No full-text analysis was performed, so no critique can be generated."})
+    analysis = state.get("analysis", "")
+    
+    if not analysis or analysis == "No papers were found to analyze.":
+        new_state.update({"critique": "No analysis available to critique."})
         return new_state
-    retrieval_tool = Tool(
-        name="analysis_retriever",
-        func=state["retriever"].invoke,
-        description="Use this tool to retrieve specific details from the research papers to find gaps, contradictions, or unanswered questions."
-    )
-    critique_rag_agent = create_agent(
-        prompt=ChatPromptTemplate.from_messages([
-            ("system", "You are a research critic. Your job is to identify gaps and unanswered questions from a body of research."),
-            ("system", "Based on the provided analysis, use the `analysis_retriever` tool to find specific passages in the source texts to support your critique."),
-            ("system", "Identify the following: \n- Gaps in the current research.\n- Contradictions or conflicting findings between papers.\n- Open questions or areas that require future investigation."),
-            ("human", "Here is the analysis of the research: {analysis}\n\nPlease generate a critique based on this and the source texts.")
-        ]),
-        tools=[retrieval_tool]
-    )
-    result = critique_rag_agent.invoke({"analysis": state["analysis"]})
-    new_state.update({"critique": result['output']})
+    
+    result = critique_agent.invoke({
+        "query": state["query"],
+        "analysis": analysis
+    })
+    
+    critique = result.get('output', result.get('content', 'Critique not available'))
+    new_state.update({"critique": critique})
     return new_state
 
+# --- WRITER AGENT ---
 writer_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
-        ("system", "You are a scientific writer. Your task is to compose a final, comprehensive research report in a clear, human-readable format."),
-        ("system", "Use the provided analysis, critique, and list of papers to structure the report."),
-        ("system", "The report should include the following sections: a detailed summary based on the analysis, a section on open questions and future directions from the critique, and a list of references."),
-        ("human", "Please generate a full research report based on the following information:\n\n"
-         "## Research Topic ##\n{query}\n\n"
-         "## Synthesized Analysis ##\n{analysis}\n\n"
-         "## Identified Gaps & Future Directions ##\n{critique}\n\n"
-         "## References ##\n{papers}")
+        ("system", "You are a scientific writer. Your task is to compose a comprehensive research report."),
+        ("system", "The report should be well-structured, clear, and readable. Include the following sections:"),
+        ("system", "1. **Executive Summary**: Brief overview of the research question and key findings"),
+        ("system", "2. **Synthesized Findings**: Detailed analysis of what the research shows"),
+        ("system", "3. **Critical Analysis**: Gaps, limitations, and future directions"),
+        ("system", "4. **References**: List all papers used"),
+        ("system", "Use markdown formatting for headers and structure."),
+        ("human", 
+         "Research Topic: {query}\n\n"
+         "Synthesized Analysis:\n{analysis}\n\n"
+         "Critical Analysis:\n{critique}\n\n"
+         "References:\n{papers}\n\n"
+         "Please generate a comprehensive research report.")
     ])
 )
 
 def writer_node(state: ResearchState):
-    """The 'Writer' node. Compiles all information into the final report."""
-    print("--- WRITING REPORT ---")
-    papers_str = "\n".join([f"- {p.title} by {', '.join(p.authors)}. URL: {p.url}" for p in state["papers"]])
-    report = writer_agent.invoke({
+    """Compiles everything into a final research report."""
+    print("\n--- STEP 4: WRITING REPORT ---")
+    
+    papers = state.get("papers", [])
+    papers_str = ""
+    for i, paper in enumerate(papers, 1):
+        title = paper.get("title", "No title")
+        authors = ", ".join(paper.get("authors", [])[:3])
+        if len(paper.get("authors", [])) > 3:
+            authors += " et al."
+        url = paper.get("url", "")
+        papers_str += f"{i}. {title}. {authors}. {url}\n"
+    
+    result = writer_agent.invoke({
         "query": state["query"],
-        "analysis": state["analysis"],
-        "critique": state["critique"],
+        "analysis": state.get("analysis", "No analysis available"),
+        "critique": state.get("critique", "No critique available"),
         "papers": papers_str
     })
-    return {"report": report['output'] if isinstance(report, dict) else report.content}
+    
+    report = result.get('output', result.get('content', 'Report generation failed'))
+    return {"report": report}
 
+# --- BUILD THE WORKFLOW GRAPH ---
 graph = StateGraph(ResearchState)
+
+# Add nodes
 graph.add_node("search", search_node)
-graph.add_node("rag", rag_node)
 graph.add_node("analyze", analysis_node)
 graph.add_node("critique", critique_node)
 graph.add_node("write", writer_node)
+
+# Define the flow
 graph.set_entry_point("search")
-graph.add_edge("search", "rag")
-graph.add_edge("rag", "analyze")
+graph.add_edge("search", "analyze")
 graph.add_edge("analyze", "critique")
 graph.add_edge("critique", "write")
 graph.add_edge("write", END)
+
+# Compile the graph
 research_graph = graph.compile()
 
+# --- MAIN EXECUTION ---
 if __name__ == "__main__":
-    query = input("Hello, I'm Athena, your AI research assistant. What topic can I help you with today? ")
+    print("=" * 80)
+    print("ATHENA - AI Research Assistant")
+    print("=" * 80)
+    
+    query = input("\nWhat research topic can I help you investigate today? ")
+    
+    print(f"\nStarting research on: {query}")
+    print("=" * 80)
+    
     final_state = None
     for state_update in research_graph.stream({"query": query}):
         last_completed_node = list(state_update.keys())[-1]
-        print(f"Finished '{last_completed_node}' step.")
+        print(f"✓ Completed: {last_completed_node}")
         final_state = state_update[last_completed_node]
-        final_report = final_state.get("report", "No report was generated.")
-    if hasattr(final_report, 'content'):
-        final_report = final_report.content
-    save_to_txt(data=final_report, filename_prefix="research_report_rag")
+    
+    print("\n" + "=" * 80)
+    print("RESEARCH COMPLETE")
+    print("=" * 80)
+    
+    final_report = final_state.get("report", "No report was generated.")
+    
+    # Display the report
+    print("\n" + final_report)
+    
+    # Save to file
+    filename = save_to_txt(data=final_report, filename_prefix="research_report")
+    print(f"\nReport saved to: {filename}")
