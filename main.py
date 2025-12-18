@@ -14,8 +14,8 @@ load_dotenv(dotenv_path='/home/mpavia/.env')
 
 # Parse command line arguments
 parser = argparse.ArgumentParser(description='Run Ollama chatbot with configurable model and temperature')
-parser.add_argument('--model', type=str, default='deepseek-r1:8b',
-                    help='Ollama model to use (default: qwen3:4b), other options llama3:latest,gpt-oss:20b,magistral:24b')
+parser.add_argument('--model', type=str, default='gpt-oss:20b',
+                    help='Ollama model to use (default: gpt-oss:20b), other options llama3:latest, magistral:24b')
 parser.add_argument('--temperature', type=float, default=0.1,
                     help='Temperature for model sampling (default: 0.1)')
 args = parser.parse_args()
@@ -130,7 +130,7 @@ def analysis_node(state: ResearchState):
         "papers_text": papers_text
     })
     
-    analysis = result.get('output', result.get('content', 'Analysis not available'))
+    analysis = result.content if hasattr(result, 'content') else 'Analysis not available'
     new_state.update({"analysis": analysis})
     return new_state
 
