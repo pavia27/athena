@@ -7,6 +7,7 @@ from langchain_ollama import ChatOllama
 from langgraph.graph import StateGraph, END
 from langchain_core.prompts import ChatPromptTemplate
 from langchain.agents import create_tool_calling_agent, AgentExecutor
+from langchain_core.messages import AIMessage
 from tools import all_tools, save_to_txt
 
 # Load environment variables for API keys
@@ -130,7 +131,13 @@ def analysis_node(state: ResearchState):
         "papers_text": papers_text
     })
     
-    analysis = result.content if hasattr(result, 'content') else 'Analysis not available'
+    if isinstance(result, dict):
+        analysis = result.get('output', 'Analysis not available')
+    elif hasattr(result, 'content'):
+        analysis = result.content
+    else:
+        analysis = str(result)
+        
     new_state.update({"analysis": analysis})
     return new_state
 
@@ -160,7 +167,13 @@ def critique_node(state: ResearchState):
         "analysis": analysis
     })
     
-    critique = result.get('output', result.get('content', 'Critique not available'))
+    if isinstance(result, dict):
+        critique = result.get('output', 'Critique not available')
+    elif hasattr(result, 'content'):
+        critique = result.content
+    else:
+        critique = str(result)
+        
     new_state.update({"critique": critique})
     return new_state
 
@@ -204,7 +217,13 @@ def writer_node(state: ResearchState):
         "papers": papers_str
     })
     
-    report = result.get('output', result.get('content', 'Report generation failed'))
+    if isinstance(result, dict):
+        report = result.get('output', 'Report generation failed')
+    elif hasattr(result, 'content'):
+        report = result.content
+    else:
+        report = str(result)
+        
     return {"report": report}
 
 # --- BUILD THE WORKFLOW GRAPH ---
