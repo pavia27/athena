@@ -19,7 +19,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
     if not Entrez.api_key or not Entrez.email:
         print("Warning: NCBI API Key or email not found. Proceeding, but requests may be throttled.")
     
-    print(f"[DEBUG] Searching PubMed for: '{query}' (max_results={max_results})")
+    #print(f"[DEBUG] Searching PubMed for: '{query}' (max_results={max_results})")
     
     try:
         # Search PubMed
@@ -28,7 +28,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
         handle.close()
         
         pmids = record.get('IdList', [])
-        print(f"[DEBUG] PMIDs returned: {pmids}")
+        #print(f"[DEBUG] PMIDs returned: {pmids}")
         
         if not pmids:
             print("[ERROR] No PMIDs returned for query.")
@@ -85,7 +85,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
                 }
                 
                 papers.append(paper_dict)
-                print(f"[DEBUG] Added paper: {title[:50]}...")
+                #print(f"[DEBUG] Added paper: {title[:50]}...")
                 
             except Exception as e:
                 print(f"[ERROR] Error parsing article: {e}")
