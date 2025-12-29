@@ -19,11 +19,11 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
     if not Entrez.api_key or not Entrez.email:
         print("Warning: NCBI API Key or email not found. Proceeding, but requests may be throttled.")
     
-    #print(f"[DEBUG] Searching PubMed for: '{query}' (max_results={max_results})")
+    print(f"[DEBUG] Searching PubMed for: '{query}' (max_results={max_results})")
     
     try:
         # Search PubMed
-        handle = Entrez.esearch(db="pubmed", term=query, retmax=max_results)
+        handle = Entrez.esearch(db="pmc", term=query, retmax=max_results)
         record = Entrez.read(handle, validate=False)
         handle.close()
         
