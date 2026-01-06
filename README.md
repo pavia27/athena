@@ -13,20 +13,6 @@ source activate athena
 ollama-start
 ```
 
-### Installing oss
-```
-module load ollama/0.12.3
-ollama pull gpt-oss:20b
-ollama pull magistral:24b
-ollama pull qwen3:4b
-
-To start the ollama server in the background run
-   ollama-start
-
-To stop the ollama server run
-   ollama-stop
-```
-
 ### Install dependencies
 ```
 pip install -r requirements.txt
@@ -37,14 +23,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-### test question
+### test questions
 ```
-What makes apples red? 
+What makes apples red?
+
+Artificial Inteligence and antibiotic resistence
+
+SARS-CoV-2 wastewater long-read sequencing reference-based assembly pipeline
 ```
-
-### ideas to implement
-* add relfection step ReflectionAgent or CritqueAgent?
-* Add in text citations
-
-# download gpt-20B
-huggingface-cli download openai/gpt-oss-20b --include "original/*" --local-dir gpt-oss-20b/

@@ -1,7 +1,7 @@
 import os
 import time
 import logging
-import json
+import xml.etree.ElementTree as ET
 from Bio import Entrez
 from datetime import datetime
 from langchain.tools import Tool
@@ -12,6 +12,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
     """
     Searches PubMed Central (PMC) and returns titles and abstracts.
+    Uses xml.etree.ElementTree for robust XML parsing.
     """
     Entrez.api_key = os.getenv("NCBI_API_KEY")
     Entrez.email = os.getenv("NCBI_EMAIL")
@@ -22,9 +23,9 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
     print(f"[DEBUG] Searching PMC for: '{query}'")
 
     try:
-        # Search
+        # 1. Search to get IDs
         handle = Entrez.esearch(db="pmc", term=query, retmax=max_results)
-        record = Entrez.read(handle) # standard read
+        record = Entrez.read(handle)
         handle.close()
 
         pmcids = record.get('IdList', [])
@@ -33,142 +34,89 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
         if not pmcids:
             return []
 
-        # Fetch
+        # 2. Fetch Raw XML
+        # We read as bytes/string instead of using Entrez.read()
         handle = Entrez.efetch(db="pmc", id=pmcids, rettype="xml", retmode="xml")
-        # Use Entrez.read which returns the special Biopython objects
-        records = Entrez.read(handle, validate=False)
+        xml_data = handle.read()
         handle.close()
+
+        # 3. Parse with ElementTree
+        try:
+            root = ET.fromstring(xml_data)
+        except ET.ParseError as e:
+            print(f"[ERROR] XML Parse Error: {e}")
+            return []
 
         papers = []
 
-        # --- CRITICAL FIX: Navigate carefully without assuming types ---
+        # Iterate over all <article> tags
+        # PMC XML usually has a root <pmc-articleset> containing <article> elements
+        articles = root.findall(".//article")
+        if not articles:
+            # Fallback: maybe the root is the article itself?
+            if root.tag == "article":
+                articles = [root]
 
-        # Get the list of articles. 
-        # records is usually a dict-like object with 'pmc-articleset' or 'article'
-        if 'pmc-articleset' in records:
-            articles = records['pmc-articleset']
-        elif 'article' in records:
-            articles = records['article']
-        else:
-            articles = [records] # Fallback
-
-        # Ensure it's a list
-        if not isinstance(articles, list):
-            articles = [articles]
-
-        for i, article_raw in enumerate(articles):
+        for i, article in enumerate(articles):
             try:
-                # Recursively check if article_raw is a list containing the dict
-                # It might be nested multiple times like [[dict]]
-                article_dict = article_raw
-                while isinstance(article_dict, list):
-                    if len(article_dict) == 0:
-                         article_dict = None
-                         break
-                    article_dict = article_dict[0]
+                # -- Helper to safely find text --
+                def get_text(parent, path):
+                    elem = parent.find(path)
+                    if elem is not None:
+                        return "".join(elem.itertext()).strip()
+                    return ""
 
-                if article_dict is None: continue
+                # -- Helper to find attribute --
+                def get_attr(parent, path, attr_name, attr_val):
+                    # Finds an element where attribute matches value
+                    # e.g. article-id with pub-id-type="pmc"
+                    for elem in parent.findall(path):
+                        if elem.get(attr_name) == attr_val:
+                            return elem.text
+                    return None
 
-                # Double check it works like a dict now
-                if not hasattr(article_dict, 'get'):
-                    # print(f"[ERROR] Item {i} is still not a dict: {type(article_dict)}")
-                    continue
+                # Locate <front> -> <article-meta>
+                front = article.find("front")
+                if front is None: continue
 
-                # --- Extract Metadata (Defensively) ---
+                meta = front.find("article-meta")
+                if meta is None: continue
 
-                # Front
-                front = article_dict.get('front')
-                # front might be list wrapped too
-                while isinstance(front, list):
-                     if not front: break
-                     front = front[0]
-                if not front: continue
+                # 1. Title
+                title = get_text(meta, "title-group/article-title")
+                if not title: title = "No title available"
 
-                # Article Meta
-                article_meta = front.get('article-meta')
-                while isinstance(article_meta, list):
-                     if not article_meta: break
-                     article_meta = article_meta[0]
-                if not article_meta: continue
-
-                # Title
-                title_group = article_meta.get('title-group', {})
-                if isinstance(title_group, list): title_group = title_group[0]
-
-                title = title_group.get('article-title', 'No title')
-                if isinstance(title, list):
-                     # Join parts if it's a list of strings/elements
-                     title = " ".join([str(x) for x in title])
-                else:
-                    title = str(title)
-
-                # Authors
+                # 2. Authors
                 authors = []
-                contrib_group = article_meta.get('contrib-group', [])
-                if isinstance(contrib_group, dict): contrib_group = [contrib_group]
-
-                for group in contrib_group:
-                    contribs = group.get('contrib', [])
-                    if isinstance(contribs, dict): contribs = [contribs]
-
-                    for contrib in contribs:
-                        if contrib.get('contrib-type') == 'author':
-                            name = contrib.get('name', {})
-                            if isinstance(name, list): name = name[0] # Sometimes list
-
-                            surname = name.get('surname', '')
-                            given = name.get('given-names', '')
-                            if surname:
-                                authors.append(f"{surname} {given}")
-
+                contrib_group = meta.find("contrib-group")
+                if contrib_group is not None:
+                    for contrib in contrib_group.findall("contrib"):
+                        if contrib.get("contrib-type") == "author":
+                            name = contrib.find("name")
+                            if name is not None:
+                                surname = get_text(name, "surname")
+                                given = get_text(name, "given-names")
+                                if surname or given:
+                                    authors.append(f"{surname} {given}".strip())
                 if not authors: authors = ["Unknown"]
 
-                # Abstract
-                abstract_text = "No abstract"
-                abstract = article_meta.get('abstract')
+                # 3. Abstract
+                # Abstracts can be complex. We just want all text inside <abstract>
+                abstract_elem = meta.find("abstract")
+                if abstract_elem is not None:
+                    abstract = "".join(abstract_elem.itertext()).strip()
+                else:
+                    abstract = "No abstract available"
 
-                if abstract:
-                    # Recursive extractor for mixed content
-                    def get_text(elem):
-                        text = []
-                        if isinstance(elem, list):
-                            for item in elem: text.extend(get_text(item))
-                        elif isinstance(elem, dict):
-                            # Common tags in abstracts
-                            for key in ['p', 'sec', 'title', 'bold', 'italic']:
-                                if key in elem: text.extend(get_text(elem[key]))
-                            # Also check if the dict itself is a StringElement with text
-                            if hasattr(elem, 'lower'): # string-like
-                                text.append(str(elem))
-                        elif isinstance(elem, str):
-                            text.append(elem)
-                        return text
+                # 4. IDs
+                pmcid = get_attr(meta, "article-id", "pub-id-type", "pmc")
+                pmid = get_attr(meta, "article-id", "pub-id-type", "pmid")
 
-                    parts = get_text(abstract)
-                    if parts:
-                        abstract_text = " ".join(parts)
+                if not pmcid and not pmid:
+                    # Try simple find if attributes logic failed
+                    pmcid = get_text(meta, "article-id") 
 
-                # IDs
-                pmid = ""
-                pmcid = ""
-
-                ids = article_meta.get('article-id', [])
-                if isinstance(ids, dict): ids = [ids]
-
-                for id_item in ids:
-                    # Check attributes (Biopython StringElement)
-                    id_type = ""
-                    if hasattr(id_item, 'attributes'):
-                        id_type = id_item.attributes.get('pub-id-type', '')
-                    elif isinstance(id_item, dict):
-                        id_type = id_item.get('pub-id-type', '')
-
-                    if id_type == 'pmc':
-                        pmcid = str(id_item)
-                    elif id_type == 'pmid':
-                        pmid = str(id_item)
-
-                # URL
+                # 5. URL
                 url = ""
                 if pmcid:
                     url = f"https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pmcid}/"
@@ -178,9 +126,9 @@ def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
                 papers.append({
                     "title": title,
                     "authors": authors[:5],
-                    "abstract": abstract_text,
-                    "pmid": pmid,
-                    "pmcid": pmcid,
+                    "abstract": abstract,
+                    "pmid": pmid if pmid else "",
+                    "pmcid": pmcid if pmcid else None,
                     "url": url
                 })
                 print(f"[DEBUG] Added: {title[:40]}...")
