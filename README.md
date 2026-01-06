@@ -26,8 +26,6 @@ python main.py
 ### test questions
 ```
 What makes apples red?
-
 Artificial Inteligence and antibiotic resistence
-
 SARS-CoV-2 wastewater long-read sequencing reference-based assembly pipeline
 ```

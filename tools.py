@@ -9,7 +9,7 @@ from langchain_community.tools import DuckDuckGoSearchRun, ArxivQueryRun
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
+def search_pubmed_abstracts(query: str, max_results: int = 4) -> list[dict]:
     """
     Searches PubMed Central (PMC) and returns titles and abstracts.
     Uses xml.etree.ElementTree for robust XML parsing.
