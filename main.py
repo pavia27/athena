@@ -268,9 +268,6 @@ if __name__ == "__main__":
     
     final_report = final_state.get("report", "No report was generated.")
     
-    # Display the report
-    print("\n" + final_report)
-    
     # Save to file
     filename = save_to_txt(data=final_report, filename_prefix="research_report")
     print(f"\nReport saved to: {filename}")

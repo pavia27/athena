@@ -9,7 +9,7 @@ from langchain_community.tools import DuckDuckGoSearchRun, ArxivQueryRun
 
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-def search_pubmed_abstracts(query: str, max_results: int = 4) -> list[dict]:
+def search_pubmed_abstracts(query: str, max_results: int = 8) -> list[dict]:
     """
     Searches PubMed Central (PMC) and returns titles and abstracts.
     Uses xml.etree.ElementTree for robust XML parsing.
@@ -20,7 +20,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 4) -> list[dict]:
     if not Entrez.api_key or not Entrez.email:
         print("Warning: NCBI API Key or email not found.")
 
-    print(f"[DEBUG] Searching PMC for: '{query}'")
+    #print(f"[DEBUG] Searching PMC for: '{query}'")
 
     try:
         # 1. Search to get IDs
@@ -29,7 +29,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 4) -> list[dict]:
         handle.close()
 
         pmcids = record.get('IdList', [])
-        print(f"[DEBUG] PMCIDs: {pmcids}")
+        #print(f"[DEBUG] PMCIDs: {pmcids}")
 
         if not pmcids:
             return []
@@ -131,7 +131,7 @@ def search_pubmed_abstracts(query: str, max_results: int = 4) -> list[dict]:
                     "pmcid": pmcid if pmcid else None,
                     "url": url
                 })
-                print(f"[DEBUG] Added: {title[:40]}...")
+                #print(f"[DEBUG] Added: {title[:40]}...")
 
             except Exception as e:
                 print(f"[ERROR] Parsing item {i}: {e}")
