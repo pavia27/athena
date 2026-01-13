@@ -16,7 +16,7 @@ load_dotenv(dotenv_path='/home/mpavia/.env')
 # Parse command line arguments
 parser = argparse.ArgumentParser(description='Run Ollama chatbot with configurable model and temperature')
 parser.add_argument('--model', type=str, default='gpt-oss:20b',
-                    help='Ollama model to use (default: gpt-oss:20b), other options llama3:latest, magistral:24b')
+                    help='Ollama model to use (default: gpt-oss:20b) another option is magistral:24b')
 parser.add_argument('--temperature', type=float, default=0.1,
                     help='Temperature for model sampling (default: 0.1)')
 args = parser.parse_args()

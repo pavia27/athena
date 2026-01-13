@@ -1,5 +1,4 @@
-# A multi-tool, Pydantic-structured research agent built with LangChain
-
+# Athena: AI Research Assistant
 
 ### Create the environment
 ``` 
