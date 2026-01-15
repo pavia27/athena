@@ -50,6 +50,7 @@ Example .env:
 NCBI_API_KEY=your_ncbi_api_key_here
 NCBI_EMAIL=your_email@domain.edu
 ```
+*Need help getting and API check this link out: [HERE](https://support.nlm.nih.gov/kbArticle/?pn=KA-05317)*
 ---
 ### Athena can be run with the following command :
 ```
