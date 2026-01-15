@@ -53,7 +53,7 @@ search_agent = create_agent(
     prompt=ChatPromptTemplate.from_messages([
         ("system", "You are an expert research assistant. Your task is to convert the user's general question into a highly targeted PubMed search string using technical and domain-specific terms."),
         ("system", "Then use the pubmed_search tool to find relevant papers. Return the results from the tool."),
-        ("system", "Always print the final search string you used."),
+        ("system", "Always print the final search string you used. Keep trying until you find relevant papers."),
         ("human", "{query}"),
         ("placeholder", "{agent_scratchpad}")
     ]),

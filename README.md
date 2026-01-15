@@ -60,7 +60,7 @@ python main.py
 ### Test questions
 ```
 What makes apples red?
-Artificial Inteligence and antibiotic resistence
+Artificial Intelligence and antibiotic resistence
 Single-Cell spatial transcriptomics reference integration workflow
 ```
 *Example reports can be located in repository directory*
